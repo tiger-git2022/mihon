@@ -94,7 +94,22 @@ class NewUpdateScreenModel(
             }
         }
 
-        val response = network.client.newCachelessCallWithProgress(GET(downloadLink), progressListener).awaitSuccess()
+        try {
+            downloadFrom(downloadLink, progressListener)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!downloadLink.startsWith(PROXY_GITHUB_PREFIX)) throw e
+            apkFile.delete()
+            progressListener.savedProgress = 0
+            state.update { it.copy(downloadProgress = 0) }
+            val directLink = "https://github.com/" + downloadLink.removePrefix(PROXY_GITHUB_PREFIX)
+            downloadFrom(directLink, progressListener)
+        }
+    }
+
+    private suspend fun downloadFrom(url: String, progressListener: ProgressListener) {
+        val response = network.client.newCachelessCallWithProgress(GET(url), progressListener).awaitSuccess()
         response.body.source().saveTo(apkFile)
     }
 
@@ -117,6 +132,10 @@ class NewUpdateScreenModel(
         val downloadProgress: Int = 0,
         val stage: Stage = Stage.Available,
     )
+
+    companion object {
+        private const val PROXY_GITHUB_PREFIX = "https://gh.19890704.xyz/github/"
+    }
 
     enum class Stage {
         Available,

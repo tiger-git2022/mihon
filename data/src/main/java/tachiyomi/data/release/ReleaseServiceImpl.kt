@@ -26,20 +26,35 @@ class ReleaseServiceImpl(
 ) : ReleaseService {
 
     override suspend fun latest(arguments: GetApplicationRelease.Arguments): Release? {
-        val release = withContext(Dispatchers.IO) {
-            // Fork: the release workflow attaches update.json, the API's release object, to every release. It is
-            // served like any release download, while api.github.com allows 60 requests an hour per IP without
-            // login, which shared mobile-network IPs often use up (HTTP 403). Older releases fall back to the API.
-            try {
-                fetchRelease("https://github.com/${arguments.repository}/releases/latest/download/update.json")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                fetchRelease("https://api.github.com/repos/${arguments.repository}/releases/latest")
+        val useProxyEligible = arguments.repository.startsWith(PROXY_OWNER_PREFIX, ignoreCase = true)
+        val (release, usedProxy) = withContext(Dispatchers.IO) {
+            // Fork: prefer the custom Cloudflare Worker mirror for direct access without VPN,
+            // falling back to GitHub directly. Both try update.json first to avoid the 60 req/hr API limit.
+            if (useProxyEligible) {
+                try {
+                    fetchRelease("$PROXY_GITHUB_PREFIX${arguments.repository}/releases/latest/download/update.json") to true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    try {
+                        fetchRelease("$PROXY_ORIGIN/api/repos/${arguments.repository}/releases/latest") to true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        fetchDirect(arguments.repository) to false
+                    }
+                }
+            } else {
+                fetchDirect(arguments.repository) to false
             }
         }
 
-        val downloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss) ?: return null
+        val rawDownloadLink = getDownloadLink(release = release, isFoss = arguments.isFoss) ?: return null
+        val downloadLink = if (usedProxy && rawDownloadLink.startsWith("https://github.com/")) {
+            PROXY_GITHUB_PREFIX + rawDownloadLink.removePrefix("https://github.com/")
+        } else {
+            rawDownloadLink
+        }
 
         return Release(
             version = release.version,
@@ -49,6 +64,14 @@ class ReleaseServiceImpl(
             releaseLink = release.releaseLink,
             downloadLink = downloadLink,
         )
+    }
+
+    private suspend fun fetchDirect(repository: String): GithubRelease = try {
+        fetchRelease("https://github.com/$repository/releases/latest/download/update.json")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fetchRelease("https://api.github.com/repos/$repository/releases/latest")
     }
 
     private suspend fun fetchRelease(url: String): GithubRelease = with(json) {
@@ -71,6 +94,9 @@ class ReleaseServiceImpl(
     }
 
     companion object {
+        private const val PROXY_ORIGIN = "https://gh.19890704.xyz"
+        private const val PROXY_GITHUB_PREFIX = "$PROXY_ORIGIN/github/"
+        private const val PROXY_OWNER_PREFIX = "tiger-git2022/"
         private const val FOSS = "foss"
         private val BUILD_TYPES = listOf(FOSS, "arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
