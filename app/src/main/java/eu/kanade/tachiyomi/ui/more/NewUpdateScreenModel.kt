@@ -16,22 +16,27 @@ import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.extension.util.ExtensionInstaller
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.NetworkHelper
-import eu.kanade.tachiyomi.network.ProgressListener
-import eu.kanade.tachiyomi.network.awaitSuccess
-import eu.kanade.tachiyomi.network.newCachelessCallWithProgress
 import eu.kanade.tachiyomi.util.storage.getUriCompat
-import eu.kanade.tachiyomi.util.storage.saveTo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 @AssistedInject
 class NewUpdateScreenModel(
@@ -76,41 +81,172 @@ class NewUpdateScreenModel(
     }
 
     private suspend fun downloadApk() {
-        val progressListener = object : ProgressListener {
-            // Progress of the download
-            var savedProgress = 0
+        apkFile.parentFile?.mkdirs()
+        apkFile.delete()
 
-            // Keep track of the last update sent to avoid updating the state too often.
-            var lastTick = 0L
-
-            override fun update(bytesRead: Long, contentLength: Long, done: Boolean) {
-                val progress = (100 * (bytesRead.toFloat() / contentLength)).toInt()
-                val currentTime = System.currentTimeMillis()
-                if (progress > savedProgress && currentTime - 200 > lastTick) {
-                    savedProgress = progress
-                    lastTick = currentTime
-                    state.update { it.copy(downloadProgress = progress) }
-                }
-            }
+        val directLink = UpdateSpeedPolicy.toDirectGithubUrl(downloadLink)
+        if (directLink == null) {
+            downloadFrom(downloadLink, abortIfSlowProxy = false, directProbe = false)
+            return
         }
 
         try {
-            downloadFrom(downloadLink, progressListener)
+            downloadFrom(downloadLink, abortIfSlowProxy = true, directProbe = false)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            if (!downloadLink.startsWith(PROXY_GITHUB_PREFIX)) throw e
+        } catch (_: ProxySlowException) {
+            // Keep already-downloaded bytes and resume from GitHub directly; if GitHub is unreachable (no VPN),
+            // return to the proxy without the slow-proxy speed floor so the download still finishes.
+            try {
+                downloadFrom(directLink, abortIfSlowProxy = false, directProbe = true)
+            } catch (directError: CancellationException) {
+                throw directError
+            } catch (_: Exception) {
+                downloadFrom(downloadLink, abortIfSlowProxy = false, directProbe = false)
+            }
+        } catch (_: Exception) {
             apkFile.delete()
-            progressListener.savedProgress = 0
             state.update { it.copy(downloadProgress = 0) }
-            val directLink = "https://github.com/" + downloadLink.removePrefix(PROXY_GITHUB_PREFIX)
-            downloadFrom(directLink, progressListener)
+            downloadFrom(directLink, abortIfSlowProxy = false, directProbe = false)
         }
     }
 
-    private suspend fun downloadFrom(url: String, progressListener: ProgressListener) {
-        val response = network.client.newCachelessCallWithProgress(GET(url), progressListener).awaitSuccess()
-        response.body.source().saveTo(apkFile)
+    private suspend fun downloadFrom(
+        url: String,
+        abortIfSlowProxy: Boolean,
+        directProbe: Boolean,
+    ) {
+        var retriedAfterRangeError = false
+        while (true) {
+            val saved = if (apkFile.isFile) apkFile.length() else 0L
+            val retryFromStart = downloadOnce(
+                url = url,
+                saved = saved,
+                abortIfSlowProxy = abortIfSlowProxy,
+                directProbe = directProbe,
+            )
+            if (!retryFromStart) return
+            if (retriedAfterRangeError) throw IOException("HTTP 416")
+            retriedAfterRangeError = true
+            apkFile.delete()
+            state.update { it.copy(downloadProgress = 0) }
+        }
+    }
+
+    private suspend fun downloadOnce(
+        url: String,
+        saved: Long,
+        abortIfSlowProxy: Boolean,
+        directProbe: Boolean,
+    ): Boolean = coroutineScope {
+        val client = network.client.newBuilder()
+            .cache(null)
+            .apply {
+                if (directProbe) {
+                    connectTimeout(UpdateSpeedPolicy.DIRECT_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    readTimeout(UpdateSpeedPolicy.DIRECT_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                } else {
+                    connectTimeout(15, TimeUnit.SECONDS)
+                    readTimeout(30, TimeUnit.SECONDS)
+                }
+            }
+            .build()
+        val request = GET(url).newBuilder()
+            .apply {
+                if (saved > 0) header("Range", "bytes=$saved-")
+            }
+            .build()
+        val call = client.newCall(request)
+        val bytesThisAttempt = AtomicLong(0L)
+        val abortedForSlowProxy = AtomicBoolean(false)
+        val slowAbortSpeed = AtomicLong(0L)
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        val slowWatchdog = if (abortIfSlowProxy) {
+            launch {
+                val samples = ArrayDeque<Long>()
+                var seconds = 0
+                while (true) {
+                    delay(1_000L)
+                    seconds++
+                    samples.addLast(bytesThisAttempt.get())
+                    if (samples.size > UpdateSpeedPolicy.SPEED_WINDOW_SECONDS + 1) {
+                        samples.removeFirst()
+                    }
+                    if (samples.size <= UpdateSpeedPolicy.SPEED_WINDOW_SECONDS) continue
+                    val speed = (samples.last() - samples.first()) / UpdateSpeedPolicy.SPEED_WINDOW_SECONDS
+                    if (UpdateSpeedPolicy.shouldAbortSlowProxy(seconds, speed)) {
+                        slowAbortSpeed.set(speed)
+                        abortedForSlowProxy.set(true)
+                        call.cancel()
+                        break
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        try {
+            var lastReportedProgress = -1
+            var lastTick = 0L
+            call.execute().use { response ->
+                if (response.code == 416 && saved > 0) {
+                    return@coroutineScope true
+                }
+                val append = saved > 0 && response.code == 206
+                if (response.code != 200 && !append) {
+                    throw IOException("HTTP ${response.code}")
+                }
+                val startOffset = if (append) saved else 0L
+                val body = response.body
+                val contentLength = body.contentLength()
+                val totalLength = if (contentLength > 0) startOffset + contentLength else -1L
+                body.byteStream().use { input ->
+                    FileOutputStream(apkFile, append).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            ensureActive()
+                            if (abortedForSlowProxy.get()) {
+                                throw ProxySlowException(slowAbortSpeed.get())
+                            }
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            val received = bytesThisAttempt.addAndGet(read.toLong())
+                            if (totalLength > 0) {
+                                val progress = (100L * (startOffset + received) / totalLength)
+                                    .toInt()
+                                    .coerceIn(0, 100)
+                                val now = System.currentTimeMillis()
+                                if (progress != lastReportedProgress && (now - lastTick >= 200L || progress == 100)) {
+                                    lastReportedProgress = progress
+                                    lastTick = now
+                                    state.update { it.copy(downloadProgress = progress) }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (contentLength > 0 && bytesThisAttempt.get() != contentLength) {
+                    if (abortedForSlowProxy.get()) {
+                        throw ProxySlowException(slowAbortSpeed.get())
+                    }
+                    throw IOException("Incomplete download (${bytesThisAttempt.get()} / $contentLength)")
+                }
+            }
+            false
+        } catch (e: IOException) {
+            ensureActive()
+            if (abortedForSlowProxy.get()) {
+                throw ProxySlowException(slowAbortSpeed.get())
+            }
+            throw e
+        } finally {
+            slowWatchdog?.cancel()
+            cancelHandle.dispose()
+        }
     }
 
     fun skipUpdate(versionName: String) {
@@ -133,9 +269,25 @@ class NewUpdateScreenModel(
         val stage: Stage = Stage.Available,
     )
 
-    companion object {
-        private const val PROXY_GITHUB_PREFIX = "https://gh.19890704.xyz/github/"
+    internal object UpdateSpeedPolicy {
+        const val PROXY_GITHUB_PREFIX = "https://gh.19890704.xyz/github/"
+        const val PROXY_MIN_SPEED_BYTES_PER_SEC = 200L * 1024
+        const val PROXY_SLOW_WARMUP_SECONDS = 8
+        const val SPEED_WINDOW_SECONDS = 5
+        const val DIRECT_PROBE_TIMEOUT_SECONDS = 10L
+
+        fun toDirectGithubUrl(url: String): String? =
+            if (url.startsWith(PROXY_GITHUB_PREFIX)) {
+                "https://github.com/" + url.removePrefix(PROXY_GITHUB_PREFIX)
+            } else {
+                null
+            }
+
+        fun shouldAbortSlowProxy(seconds: Int, speedBytesPerSec: Long): Boolean =
+            seconds >= PROXY_SLOW_WARMUP_SECONDS && speedBytesPerSec < PROXY_MIN_SPEED_BYTES_PER_SEC
     }
+
+    private class ProxySlowException(speed: Long) : IOException("Proxy download too slow ($speed B/s)")
 
     enum class Stage {
         Available,
