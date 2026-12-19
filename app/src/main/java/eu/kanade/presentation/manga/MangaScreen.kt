@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastMap
+import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.relativeDateText
 import eu.kanade.presentation.glass.GlassScaffold
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
@@ -118,6 +119,8 @@ fun MangaScreen(
     onEditFetchIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
     onEditNotesClicked: () -> Unit,
+    onSendToPcClicked: ((List<Chapter>) -> Unit)? = null,
+    onOpenPcTranslateClicked: (() -> Unit)? = null,
 
     // For bottom action menu
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
@@ -168,6 +171,8 @@ fun MangaScreen(
             onEditIntervalClicked = onEditFetchIntervalClicked,
             onMigrateClicked = onMigrateClicked,
             onEditNotesClicked = onEditNotesClicked,
+            onSendToPcClicked = onSendToPcClicked,
+            onOpenPcTranslateClicked = onOpenPcTranslateClicked,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
             onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -205,6 +210,8 @@ fun MangaScreen(
             onEditIntervalClicked = onEditFetchIntervalClicked,
             onMigrateClicked = onMigrateClicked,
             onEditNotesClicked = onEditNotesClicked,
+            onSendToPcClicked = onSendToPcClicked,
+            onOpenPcTranslateClicked = onOpenPcTranslateClicked,
             onMultiBookmarkClicked = onMultiBookmarkClicked,
             onMultiMarkAsReadClicked = onMultiMarkAsReadClicked,
             onMarkPreviousAsReadClicked = onMarkPreviousAsReadClicked,
@@ -252,6 +259,8 @@ private fun MangaScreenSmallImpl(
     onEditIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
     onEditNotesClicked: () -> Unit,
+    onSendToPcClicked: ((List<Chapter>) -> Unit)? = null,
+    onOpenPcTranslateClicked: (() -> Unit)? = null,
 
     // For bottom action menu
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
@@ -323,11 +332,25 @@ private fun MangaScreenSmallImpl(
                 onClickRefresh = onRefresh,
                 onClickMigrate = onMigrateClicked,
                 onClickEditNotes = onEditNotesClicked,
-                extraOverflowActions = rememberEhViewerSearchActions(state.manga),
+                extraOverflowActions = rememberMangaOverflowActions(
+                    manga = state.manga,
+                    chapters = state.chapters,
+                    onSendToPcClicked = onSendToPcClicked,
+                    onOpenPcTranslateClicked = onOpenPcTranslateClicked,
+                ),
                 actionModeCounter = state.selectedChapters.size,
                 onCancelActionMode = { onAllChapterSelected(false) },
                 onSelectAll = { onAllChapterSelected(true) },
                 onInvertSelection = { onInvertSelection() },
+                onSendSelectedToPc = onSendToPcClicked?.takeIf {
+                    state.selectedChapters.fastAny { it.isDownloaded }
+                }?.let { send ->
+                    {
+                        val chosen = state.selectedChapters.filter { it.isDownloaded }.map { it.chapter }
+                        onAllChapterSelected(false)
+                        send(chosen)
+                    }
+                },
                 titleAlphaProvider = { titleAlpha },
                 backgroundAlphaProvider = { backgroundAlpha },
             )
@@ -506,6 +529,8 @@ fun MangaScreenLargeImpl(
     onEditIntervalClicked: (() -> Unit)?,
     onMigrateClicked: (() -> Unit)?,
     onEditNotesClicked: () -> Unit,
+    onSendToPcClicked: ((List<Chapter>) -> Unit)? = null,
+    onOpenPcTranslateClicked: (() -> Unit)? = null,
 
     // For bottom action menu
     onMultiBookmarkClicked: (List<Chapter>, bookmarked: Boolean) -> Unit,
@@ -564,11 +589,25 @@ fun MangaScreenLargeImpl(
                 onClickRefresh = onRefresh,
                 onClickMigrate = onMigrateClicked,
                 onClickEditNotes = onEditNotesClicked,
-                extraOverflowActions = rememberEhViewerSearchActions(state.manga),
+                extraOverflowActions = rememberMangaOverflowActions(
+                    manga = state.manga,
+                    chapters = state.chapters,
+                    onSendToPcClicked = onSendToPcClicked,
+                    onOpenPcTranslateClicked = onOpenPcTranslateClicked,
+                ),
                 onCancelActionMode = { onAllChapterSelected(false) },
                 actionModeCounter = state.selectedChapters.size,
                 onSelectAll = { onAllChapterSelected(true) },
                 onInvertSelection = { onInvertSelection() },
+                onSendSelectedToPc = onSendToPcClicked?.takeIf {
+                    state.selectedChapters.fastAny { it.isDownloaded }
+                }?.let { send ->
+                    {
+                        val chosen = state.selectedChapters.filter { it.isDownloaded }.map { it.chapter }
+                        onAllChapterSelected(false)
+                        send(chosen)
+                    }
+                },
                 titleAlphaProvider = { 1f },
                 backgroundAlphaProvider = { 1f },
             )
@@ -804,8 +843,9 @@ private fun LazyListScope.sharedChapterItems(
                             )
                         },
                     scanlator = item.chapter.scanlator.takeIf { !it.isNullOrBlank() },
-                    // Fork: size of the downloaded chapter
+                    // Fork: size of the downloaded chapter & PC translate status badge
                     downloadedSize = rememberChapterDownloadSize(manga, item.chapter, item.isDownloaded),
+                    chapterId = item.chapter.id,
                     read = item.chapter.read,
                     bookmark = item.chapter.bookmark,
                     selected = item.selected,
@@ -850,5 +890,37 @@ private fun onChapterItemClick(
         chapterItem.selected -> onToggleSelection(false)
         isAnyChapterSelected -> onToggleSelection(true)
         else -> onChapterClicked(chapterItem.chapter)
+    }
+}
+
+@Composable
+private fun rememberMangaOverflowActions(
+    manga: Manga,
+    chapters: List<ChapterList.Item>,
+    onSendToPcClicked: ((List<Chapter>) -> Unit)?,
+    onOpenPcTranslateClicked: (() -> Unit)?,
+): List<AppBar.OverflowAction> {
+    val ehActions = rememberEhViewerSearchActions(manga)
+    val downloaded = remember(chapters) { chapters.filter { it.isDownloaded }.map { it.chapter } }
+    val sendTitle = stringResource(MR.strings.pc_translate_send_action)
+    val listTitle = stringResource(MR.strings.pc_translate)
+    return buildList {
+        if (onSendToPcClicked != null && downloaded.isNotEmpty()) {
+            add(
+                AppBar.OverflowAction(
+                    title = sendTitle,
+                    onClick = { onSendToPcClicked(downloaded) },
+                ),
+            )
+        }
+        if (onOpenPcTranslateClicked != null) {
+            add(
+                AppBar.OverflowAction(
+                    title = listTitle,
+                    onClick = onOpenPcTranslateClicked,
+                ),
+            )
+        }
+        addAll(ehActions)
     }
 }

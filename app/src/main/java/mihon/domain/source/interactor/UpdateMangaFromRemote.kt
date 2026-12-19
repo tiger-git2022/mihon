@@ -7,6 +7,7 @@ import eu.kanade.domain.manga.model.hasCustomCover
 import eu.kanade.domain.manga.model.toSManga
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
+import eu.kanade.tachiyomi.data.pandachaika.PandaChaikaHttpSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SManga
 import kotlinx.coroutines.Dispatchers
@@ -69,7 +70,7 @@ class UpdateMangaFromRemote(
                 fetchDetails = fetchDetails,
                 fetchChapters = fetchChapters,
             )
-            awaitUpdateFromSource(manga, update.manga, manualFetch)
+            awaitUpdateFromSource(manga, update.manga, manualFetch, source is PandaChaikaHttpSource)
             val newChapters = syncChaptersWithSource.await(
                 rawSourceChapters = update.chapters,
                 manga = manga,
@@ -90,6 +91,7 @@ class UpdateMangaFromRemote(
         localManga: Manga,
         remoteManga: SManga,
         manualFetch: Boolean,
+        forceTitleUpdate: Boolean = false,
     ): Boolean {
         val remoteTitle = try {
             remoteManga.title
@@ -99,7 +101,12 @@ class UpdateMangaFromRemote(
 
         // if the manga isn't a favorite (or 'update titles' preference is enabled), set its title from source and update in db
         val title =
-            if (remoteTitle.isNotEmpty() && (!localManga.favorite || libraryPreferences.updateMangaTitles.get())) {
+            if (remoteTitle.isNotEmpty() &&
+                (
+                    !localManga.favorite || libraryPreferences.updateMangaTitles.get() ||
+                        (forceTitleUpdate && remoteTitle != localManga.title)
+                    )
+            ) {
                 remoteTitle
             } else {
                 null

@@ -28,6 +28,8 @@ import eu.kanade.tachiyomi.data.download.DownloadWorker
 import eu.kanade.tachiyomi.data.library.LibraryUpdateWorker
 import eu.kanade.tachiyomi.data.library.MetadataUpdateWorker
 import eu.kanade.tachiyomi.data.notification.NotificationReceiver
+import eu.kanade.tachiyomi.data.pandachaika.PandaChaikaTitleUpgrader
+import eu.kanade.tachiyomi.data.pctranslate.PcTranslateService
 import eu.kanade.tachiyomi.data.preview.WebsitePreviewRepository
 import eu.kanade.tachiyomi.data.sync.EhFavoritesStore
 import eu.kanade.tachiyomi.data.sync.LibraryAutoSync
@@ -115,6 +117,8 @@ interface AppGraph : ViewModelGraph {
 
     // Fork: sizes of downloaded chapters
     val chapterDownloadSizes: ChapterDownloadSizes
+    val pcTranslateService: PcTranslateService
+    val pandaChaikaTitleUpgrader: PandaChaikaTitleUpgrader
 
     val updateChecker: AppUpdateChecker
 

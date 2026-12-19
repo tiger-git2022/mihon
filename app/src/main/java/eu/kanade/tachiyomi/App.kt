@@ -199,8 +199,10 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
         // Updates widget update
         widgetManager.init(scope)
 
-        // Fork (tiger-git2022/mihon): automatic OneDrive sync
+        // Fork (tiger-git2022/mihon): automatic OneDrive sync, PC translate & PandaChaika Japanese title upgrade
         graph.libraryAutoSync.init()
+        graph.pandaChaikaTitleUpgrader.init()
+        eu.kanade.tachiyomi.data.pctranslate.PcTranslateWorker.init(this)
 
         if (!LogcatLogger.isInstalled) {
             val minLogPriority = when {

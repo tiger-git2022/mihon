@@ -26,6 +26,9 @@ import eu.kanade.domain.source.interactor.GetIncognitoState
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.domain.track.interactor.AddTracks
 import eu.kanade.tachiyomi.data.cache.CoverCache
+import eu.kanade.tachiyomi.data.sync.EhFavoritesStore
+import eu.kanade.tachiyomi.data.sync.KanaRomaji
+import eu.kanade.tachiyomi.data.sync.LibrarySyncPreferences
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.FilterList
 import eu.kanade.tachiyomi.util.removeCovers
@@ -80,6 +83,8 @@ class BrowseSourceViewModel(
     private val updateManga: UpdateManga,
     private val addTracks: AddTracks,
     getIncognitoState: GetIncognitoState,
+    private val ehFavoritesStore: EhFavoritesStore,
+    private val librarySyncPreferences: LibrarySyncPreferences,
 ) : ViewModel() {
 
     val state: StateFlow<BrowseSourceViewModel.State>
@@ -173,7 +178,12 @@ class BrowseSourceViewModel(
         }
     }
 
+    private val triedAlternativeQueries = HashSet<String>()
+
     fun search(query: String? = null, filters: FilterList? = null) {
+        if (query != null) {
+            triedAlternativeQueries.clear()
+        }
         val input = state.value.listing as? Listing.Search
             ?: Listing.Search(query = null, filters = source?.getFilterList() ?: FilterList())
 
@@ -185,6 +195,35 @@ class BrowseSourceViewModel(
                 ),
                 toolbarQuery = query ?: input.query,
             )
+        }
+    }
+
+    /** Fork: retries an empty single-source search with the other spelling from EhViewer favorites or romaji. */
+    fun tryAlternativeQuery(onFoundAlternative: (String) -> Unit) {
+        val current = (state.value.listing as? Listing.Search)?.query?.trim().orEmpty()
+        if (current.isEmpty() || !triedAlternativeQueries.add(current)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val aliases = if (librarySyncPreferences.showEhViewerFavorites.get()) {
+                ehFavoritesStore.awaitLoaded()
+                ehFavoritesStore.index.value.aliases
+            } else {
+                null
+            }
+            val alt = (aliases?.alternative(current) ?: KanaRomaji.romanize(current))
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals(current, ignoreCase = true) }
+                ?: return@launch
+            triedAlternativeQueries.add(alt)
+            val latestQuery = (state.value.listing as? Listing.Search)?.query?.trim().orEmpty()
+            if (latestQuery != current) return@launch
+            state.update { st ->
+                val input = st.listing as? Listing.Search ?: return@update st
+                st.copy(
+                    listing = input.copy(query = alt),
+                    toolbarQuery = alt,
+                )
+            }
+            onFoundAlternative(alt)
         }
     }
 

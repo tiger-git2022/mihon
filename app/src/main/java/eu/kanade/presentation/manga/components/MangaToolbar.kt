@@ -21,6 +21,7 @@ import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.FlipToBack
 import mihon.icons.materialsymbols.rounded.SelectAll
+import mihon.icons.materialsymbols.rounded.SwapCalls
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.theme.active
@@ -45,6 +46,7 @@ fun MangaToolbar(
     onCancelActionMode: () -> Unit,
     onSelectAll: () -> Unit,
     onInvertSelection: () -> Unit,
+    onSendSelectedToPc: (() -> Unit)? = null,
 
     titleAlphaProvider: () -> Float,
     backgroundAlphaProvider: () -> Float,
@@ -79,6 +81,15 @@ fun MangaToolbar(
             AppBarActions(
                 actions = buildList {
                     if (isActionMode) {
+                        if (onSendSelectedToPc != null) {
+                            add(
+                                AppBar.Action(
+                                    title = stringResource(MR.strings.pc_translate_send_action),
+                                    icon = MaterialSymbols.Rounded.SwapCalls,
+                                    onClick = onSendSelectedToPc,
+                                ),
+                            )
+                        }
                         add(
                             AppBar.Action(
                                 title = stringResource(MR.strings.action_select_all),

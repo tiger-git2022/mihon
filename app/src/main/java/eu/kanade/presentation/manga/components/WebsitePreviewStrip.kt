@@ -1,17 +1,23 @@
 package eu.kanade.presentation.manga.components
 
+import android.text.format.Formatter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -23,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +44,8 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import eu.kanade.domain.chapter.model.toSChapter
+import eu.kanade.tachiyomi.data.preview.PandaChaikaPreviewCoilInterceptor
+import eu.kanade.tachiyomi.data.preview.WebsitePreviewPage
 import eu.kanade.tachiyomi.data.preview.WebsiteThumbnail
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.online.HttpSource
@@ -61,16 +70,27 @@ class WebsitePreviewState(
     val manga: Manga,
     val chapter: Chapter,
     val thumbnails: List<WebsiteThumbnail>,
+    val fromLocal: Boolean,
+    val allowAllOversized: Boolean,
+    val loadedOversized: Set<Int>,
     val imageLoader: ImageLoader,
     val columns: Int,
     val onColumnsChange: (Int) -> Unit,
+    val onLoadOversized: (Int) -> Unit,
+    val onLoadAllOversized: () -> Unit,
     val onPageClick: (Int) -> Unit,
     val onShowAll: () -> Unit,
-)
+) {
+    fun isSkippedOversized(index: Int, item: WebsiteThumbnail): Boolean =
+        !fromLocal && !allowAllOversized && item.oversizedBytes > 0L && index !in loadedOversized
+
+    val remainingOversizedCount: Int
+        get() = thumbnails.withIndex().count { (idx, item) -> isSkippedOversized(idx, item) }
+}
 
 /**
  * Fork: previews like the gallery details of EhViewer, below the chapters. Nothing is shown until the website returned
- * real thumbnails, so the details of other sources stay unchanged.
+ * real thumbnails (or PandaChaika ZIP directory entries), so the details of other sources stay unchanged.
  */
 @Composable
 fun rememberWebsitePreviewState(manga: Manga, source: Source, chapters: List<Chapter>): WebsitePreviewState? {
@@ -79,30 +99,41 @@ fun rememberWebsitePreviewState(manga: Manga, source: Source, chapters: List<Cha
     val context = LocalContext.current
     val graph = context.appGraph
     val repository = graph.websitePreviews
-    val url = remember(httpSource.id, chapter.id, chapter.url) { repository.startUrl(httpSource, chapter.toSChapter()) }
-        ?: return null
-    val thumbnails by produceState(emptyList<WebsiteThumbnail>(), httpSource.id, url) {
-        value = emptyList()
+    val url = remember(httpSource.id, manga.id, chapter.id, chapter.url) {
+        repository.startUrl(httpSource, chapter.toSChapter(), manga.id, chapter.id)
+    } ?: return null
+    val page by produceState<WebsitePreviewPage?>(null, httpSource.id, url) {
+        value = null
         value = try {
-            repository.load(httpSource, url).thumbnails
+            repository.load(httpSource, url)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            emptyList()
+            null
         }
     }
+    val loadedPage = page ?: return null
+    if (loadedPage.thumbnails.isEmpty()) return null
+
+    var allowAllOversized by rememberSaveable(url) { mutableStateOf(false) }
+    var loadedOversized by remember(url) { mutableStateOf(emptySet<Int>()) }
+
     val columnsPreference = remember { graph.glassPreferences.websitePreviewColumns }
     val columns by columnsPreference.collectAsState()
-    if (thumbnails.isEmpty()) return null
     val navigator = LocalNavigator.currentOrThrow
     val imageLoader = rememberWebsitePreviewImageLoader(httpSource, url)
     return WebsitePreviewState(
         manga = manga,
         chapter = chapter,
-        thumbnails = thumbnails,
+        thumbnails = loadedPage.thumbnails,
+        fromLocal = loadedPage.fromLocal,
+        allowAllOversized = allowAllOversized,
+        loadedOversized = loadedOversized,
         imageLoader = imageLoader,
         columns = columns.coerceIn(WebsitePreviewColumnChoices),
         onColumnsChange = columnsPreference::set,
+        onLoadOversized = { index -> loadedOversized = loadedOversized + index },
+        onLoadAllOversized = { allowAllOversized = true },
         onPageClick = { index ->
             context.startActivity(
                 ReaderActivity.newIntent(context, manga.id, chapter.id)
@@ -114,7 +145,7 @@ fun rememberWebsitePreviewState(manga: Manga, source: Source, chapters: List<Cha
     )
 }
 
-/** The previews as list rows: a header, the first [DETAIL_THUMBNAILS] pages in a grid, then "Show all". */
+/** The previews as list rows: a header, oversized notice if needed, the first [DETAIL_THUMBNAILS] pages, then "Show all". */
 fun LazyListScope.websitePreviewItems(state: WebsitePreviewState?) {
     if (state == null) return
     item(key = "website_previews_header", contentType = "website_previews_header") {
@@ -130,19 +161,72 @@ fun LazyListScope.websitePreviewItems(state: WebsitePreviewState?) {
             WebsitePreviewColumnsButton(state.columns, state.onColumnsChange)
         }
     }
-    val shown = state.thumbnails.take(DETAIL_THUMBNAILS)
-    shown.chunked(state.columns).forEachIndexed { row, items ->
-        item(key = "website_previews_row_${state.columns}_$row", contentType = "website_previews_row") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (column in 0..<state.columns) {
-                    val index = row * state.columns + column
-                    val item = items.getOrNull(column)
-                    Box(Modifier.weight(1f)) {
-                        if (item != null) {
-                            WebsitePreviewThumbnail(item, index, state.imageLoader) { state.onPageClick(index) }
+    val remainingOversized = state.remainingOversizedCount
+    if (remainingOversized > 0) {
+        item(key = "website_previews_oversized_banner", contentType = "website_previews_oversized_banner") {
+            val context = LocalContext.current
+            val allOversized = remainingOversized == state.thumbnails.size
+            Card(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                    if (allOversized) {
+                        val avg = state.thumbnails.sumOf { it.oversizedBytes } / state.thumbnails.size.coerceAtLeast(1)
+                        Text(
+                            text = stringResource(
+                                MR.strings.pandachaika_preview_too_large,
+                                state.thumbnails.size,
+                                Formatter.formatShortFileSize(context, avg),
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(
+                                MR.strings.pandachaika_preview_partial_large,
+                                remainingOversized,
+                                state.thumbnails.size,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FilledTonalButton(onClick = state.onLoadAllOversized) {
+                        Text(
+                            stringResource(
+                                if (allOversized) {
+                                    MR.strings.pandachaika_preview_load_action
+                                } else {
+                                    MR.strings.pandachaika_preview_load_large_action
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (remainingOversized < state.thumbnails.size) {
+        val shown = state.thumbnails.take(DETAIL_THUMBNAILS)
+        shown.chunked(state.columns).forEachIndexed { row, items ->
+            item(key = "website_previews_row_${state.columns}_$row", contentType = "website_previews_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for (column in 0..<state.columns) {
+                        val index = row * state.columns + column
+                        val item = items.getOrNull(column)
+                        Box(Modifier.weight(1f)) {
+                            if (item != null) {
+                                if (state.isSkippedOversized(index, item)) {
+                                    OversizedWebsitePreviewCard(
+                                        index = index,
+                                        sizeBytes = item.oversizedBytes,
+                                        onLoadClick = { state.onLoadOversized(index) },
+                                    )
+                                } else {
+                                    WebsitePreviewThumbnail(item, index, state.imageLoader) { state.onPageClick(index) }
+                                }
+                            }
                         }
                     }
                 }
@@ -156,6 +240,47 @@ fun LazyListScope.websitePreviewItems(state: WebsitePreviewState?) {
         ) {
             Text(stringResource(MR.strings.website_previews_show_all))
         }
+    }
+}
+
+/** Placeholder cell for a single PandaChaika image exceeding 2 MiB; tap to load on demand. */
+@Composable
+fun OversizedWebsitePreviewCard(index: Int, sizeBytes: Long, onLoadClick: () -> Unit) {
+    val context = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Card(
+            onClick = onLoadClick,
+            modifier = Modifier.fillMaxWidth().aspectRatio(0.7f),
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = stringResource(
+                        MR.strings.pandachaika_preview_page_too_large,
+                        Formatter.formatShortFileSize(context, sizeBytes),
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(MR.strings.pandachaika_preview_tap_to_load),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        Text(
+            text = (index + 1).toString(),
+            style = MaterialTheme.typography.labelMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        )
     }
 }
 
@@ -206,16 +331,22 @@ fun WebsitePreviewColumnsButton(columns: Int, onColumnsChange: (Int) -> Unit) {
 @Composable
 internal fun rememberWebsitePreviewImageLoader(source: HttpSource, referer: String): ImageLoader {
     val context = LocalContext.current
+    val pandaPreviews = remember { context.appGraph.websitePreviews.pandaPreviews }
     val imageLoader = remember(source.id, referer) {
         val client = source.client.newBuilder().addInterceptor { chain ->
             val request = chain.request().newBuilder()
             for ((name, value) in source.headers) {
                 if (chain.request().header(name) == null) request.addHeader(name, value)
             }
-            if (chain.request().header("Referer") == null) request.header("Referer", referer)
+            if (chain.request().header("Referer") == null && referer.startsWith("http")) {
+                request.header("Referer", referer)
+            }
             chain.proceed(request.build())
         }.build()
-        ImageLoader.Builder(context).components { add(OkHttpNetworkFetcherFactory(callFactory = { client })) }.build()
+        ImageLoader.Builder(context).components {
+            add(PandaChaikaPreviewCoilInterceptor(source, pandaPreviews))
+            add(OkHttpNetworkFetcherFactory(callFactory = { client }))
+        }.build()
     }
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
     return imageLoader

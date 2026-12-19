@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import eu.kanade.domain.extension.interactor.TrustExtension
+import eu.kanade.tachiyomi.data.pandachaika.PandaChaikaHttpSource
 import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
@@ -427,7 +428,10 @@ internal object ExtensionLoader {
                 }
             }
 
-        val langs = sources.map { it.lang }.toSet()
+        // Fork: wrap PandaChaika sources with search tuning and Japanese-title promotion
+        val wrappedSources = sources.map { PandaChaikaHttpSource.wrapIfNeeded(it, context.appGraph) }
+
+        val langs = wrappedSources.map { it.lang }.toSet()
         val lang = when (langs.size) {
             0 -> ""
             1 -> langs.first()
@@ -442,7 +446,7 @@ internal object ExtensionLoader {
             libVersion = libVersion,
             lang = lang,
             contentWarning = contentWarning,
-            sources = sources,
+            sources = wrappedSources,
             pkgFactory = metaData.getString(METADATA_SOURCE_FACTORY),
             isShared = extensionInfo.isShared,
             signatures = signatures,

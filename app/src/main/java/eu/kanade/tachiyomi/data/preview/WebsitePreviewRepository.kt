@@ -14,11 +14,16 @@ import java.util.LinkedHashMap
 /** Uses each installed source's own client and headers, including its cookies and domain handling. */
 @Inject
 @SingleIn(AppScope::class)
-class WebsitePreviewRepository {
+class WebsitePreviewRepository(
+    val pandaPreviews: PandaChaikaPreviews,
+) {
     private val cache = LinkedHashMap<Pair<Long, String>, WebsitePreviewPage>(16, 0.75f, true)
 
     /** The first preview page of [chapter], null when its website has no server thumbnails. */
-    fun startUrl(source: HttpSource, chapter: SChapter): String? {
+    fun startUrl(source: HttpSource, chapter: SChapter, mangaId: Long = -1L, chapterId: Long = -1L): String? {
+        if (PandaChaikaPreviews.isSource(source) && mangaId > 0L && chapterId > 0L) {
+            return PandaChaikaPreviews.startUrl(mangaId, chapterId)
+        }
         if (HentaiHandPreviewParser.isSource(source.baseUrl)) {
             return HentaiHandPreviewParser.imagesUrl(source.baseUrl, chapter.url)
         }
@@ -29,6 +34,9 @@ class WebsitePreviewRepository {
     suspend fun load(source: HttpSource, url: String, refresh: Boolean = false): WebsitePreviewPage = withContext(
         Dispatchers.IO,
     ) {
+        if (PandaChaikaPreviews.supportsStartUrl(url)) {
+            return@withContext pandaPreviews.loadPreviewPage(source, url, refresh = refresh)
+        }
         val parse: (String, String) -> WebsitePreviewPage = when {
             HentaiHandPreviewParser.supports(url) -> HentaiHandPreviewParser::parse
             WebsitePreviewParser.supports(url) -> WebsitePreviewParser::parse

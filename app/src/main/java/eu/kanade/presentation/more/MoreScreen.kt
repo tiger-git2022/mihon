@@ -18,6 +18,7 @@ import mihon.icons.materialsymbols.rounded.Info
 import mihon.icons.materialsymbols.rounded.QueryStats
 import mihon.icons.materialsymbols.rounded.Settings
 import mihon.icons.materialsymbols.rounded.Storage
+import mihon.icons.materialsymbols.rounded.SwapCalls
 import mihon.icons.materialsymbols.roundedfilled.VolunteerActivism
 import tachiyomi.core.common.Constants
 import tachiyomi.i18n.MR
@@ -34,6 +35,8 @@ fun MoreScreen(
     incognitoMode: Boolean,
     onIncognitoModeChange: (Boolean) -> Unit,
     onClickDownloadQueue: () -> Unit,
+    pcTranslateSummary: String? = null,
+    onClickPcTranslate: (() -> Unit)? = null,
     onClickCategories: () -> Unit,
     onClickStats: () -> Unit,
     onClickDataAndStorage: () -> Unit,
@@ -100,6 +103,16 @@ fun MoreScreen(
                     icon = MaterialSymbols.Rounded.Download,
                     onPreferenceClick = onClickDownloadQueue,
                 )
+            }
+            if (onClickPcTranslate != null) {
+                item {
+                    TextPreferenceWidget(
+                        title = stringResource(MR.strings.pc_translate),
+                        subtitle = pcTranslateSummary,
+                        icon = MaterialSymbols.Rounded.SwapCalls,
+                        onPreferenceClick = onClickPcTranslate,
+                    )
+                }
             }
             item {
                 TextPreferenceWidget(

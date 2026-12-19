@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.kanade.tachiyomi.data.download.model.Download
+import eu.kanade.tachiyomi.ui.pctranslate.PcTranslateChapterBadge
 import me.saket.swipe.SwipeableActionsBox
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.BookmarkAdd
@@ -51,8 +52,9 @@ fun MangaChapterListItem(
     date: String?,
     readProgress: String?,
     scanlator: String?,
-    // Fork: size of the downloaded chapter
+    // Fork: size of the downloaded chapter & PC translate status badge
     downloadedSize: String?,
+    chapterId: Long = -1L,
     read: Boolean,
     bookmark: Boolean,
     selected: Boolean,
@@ -138,7 +140,7 @@ fun MangaChapterListItem(
                     )
                 }
 
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     val subtitleStyle = MaterialTheme.typography.bodySmall
                         .merge(
                             color = LocalContentColor.current
@@ -173,6 +175,12 @@ fun MangaChapterListItem(
                         if (downloadedSize != null) {
                             if (date != null || readProgress != null || scanlator != null) DotSeparatorText()
                             Text(text = downloadedSize, maxLines = 1)
+                        }
+                        if (chapterId > 0L) {
+                            PcTranslateChapterBadge(
+                                chapterId = chapterId,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
                         }
                     }
                 }

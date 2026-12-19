@@ -3,10 +3,14 @@ package eu.kanade.tachiyomi.data.preview
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 
-/** Fork: website-provided thumbnails only. Never derive a preview by requesting an original image. */
-data class WebsiteThumbnail(val imageUrl: String, val pageUrl: String)
+/** Fork: website thumbnails or on-demand PandaChaika downsampled previews ([oversizedBytes] > 0 when > 2 MiB online). */
+data class WebsiteThumbnail(val imageUrl: String, val pageUrl: String, val oversizedBytes: Long = 0L)
 
-data class WebsitePreviewPage(val thumbnails: List<WebsiteThumbnail>, val nextUrl: String?)
+data class WebsitePreviewPage(
+    val thumbnails: List<WebsiteThumbnail>,
+    val nextUrl: String?,
+    val fromLocal: Boolean = false,
+)
 
 internal object WebsitePreviewParser {
     private val galleryPath = Regex("/photos-index-(?:page-\\d+-)?aid-(\\d+)(?:-page-\\d+)?\\.html")

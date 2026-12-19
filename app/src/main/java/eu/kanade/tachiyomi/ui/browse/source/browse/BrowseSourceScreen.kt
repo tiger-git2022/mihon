@@ -239,10 +239,21 @@ data class BrowseSourceScreen(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { paddingValues ->
             // Fork: covers and titles setting
+            val mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems()
+            val refreshState = mangaList.loadState.refresh
+            val altHintFormat = stringResource(MR.strings.global_search_alternative_query, "%s")
+            LaunchedEffect(refreshState, state.listing) {
+                val err = (refreshState as? androidx.paging.LoadState.Error)?.error
+                if (err is tachiyomi.data.source.NoResultsException && state.listing is Listing.Search) {
+                    viewModel.tryAlternativeQuery { alt ->
+                        scope.launch { snackbarHostState.showSnackbar(altHintFormat.replace("%s", alt)) }
+                    }
+                }
+            }
             CompositionLocalProvider(LocalMangaGridStyle provides rememberBrowseGridStyle()) {
                 BrowseSourceContent(
                     source = source,
-                    mangaList = viewModel.mangaPagerFlowFlow.collectAsLazyPagingItems(),
+                    mangaList = mangaList,
                     columns = browseGridColumns(viewModel.getColumnsPreference(LocalConfiguration.current.orientation)),
                     displayMode = viewModel.displayMode,
                     snackbarHostState = snackbarHostState,

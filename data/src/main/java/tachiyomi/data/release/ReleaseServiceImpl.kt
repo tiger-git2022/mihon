@@ -32,7 +32,8 @@ class ReleaseServiceImpl(
             // falling back to GitHub directly. Both try update.json first to avoid the 60 req/hr API limit.
             if (useProxyEligible) {
                 try {
-                    fetchRelease("$PROXY_GITHUB_PREFIX${arguments.repository}/releases/latest/download/update.json") to true
+                    fetchRelease("$PROXY_GITHUB_PREFIX${arguments.repository}/releases/latest/download/update.json") to
+                        true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

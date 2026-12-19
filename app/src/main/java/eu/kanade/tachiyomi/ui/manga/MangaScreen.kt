@@ -46,6 +46,8 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.manga.notes.MangaNotesScreen
 import eu.kanade.tachiyomi.ui.manga.track.TrackInfoDialogHomeScreen
+import eu.kanade.tachiyomi.ui.pctranslate.PcTranslateDialogHost
+import eu.kanade.tachiyomi.ui.pctranslate.PcTranslateScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.ui.setting.SettingsScreen
 import eu.kanade.tachiyomi.ui.webview.WebViewScreen
@@ -92,6 +94,7 @@ class MangaScreen(
 
         val successState = state as MangaViewModel.State.Success
         val isHttpSource = remember { successState.source is HttpSource }
+        var chaptersToSendToPc by remember { mutableStateOf<List<Chapter>?>(null) }
 
         LaunchedEffect(successState.manga, viewModel.source) {
             if (isHttpSource) {
@@ -158,6 +161,8 @@ class MangaScreen(
                 navigator.push(MigrationConfigScreen(successState.manga.id))
             }.takeIf { successState.manga.favorite },
             onEditNotesClicked = { navigator.push(MangaNotesScreen(manga = successState.manga)) },
+            onSendToPcClicked = { chosen -> chaptersToSendToPc = chosen },
+            onOpenPcTranslateClicked = { navigator.push(PcTranslateScreen) },
             onMultiBookmarkClicked = viewModel::bookmarkChapters,
             onMultiMarkAsReadClicked = viewModel::markChaptersRead,
             onMarkPreviousAsReadClicked = viewModel::markPreviousChapterRead,
@@ -169,6 +174,15 @@ class MangaScreen(
         )
 
         var showScanlatorsDialog by remember { mutableStateOf(false) }
+
+        chaptersToSendToPc?.let { chosen ->
+            PcTranslateDialogHost(
+                manga = successState.manga,
+                chaptersToSend = chosen,
+                totalChaptersOfManga = successState.chapters.size,
+                onDismiss = { chaptersToSendToPc = null },
+            )
+        }
 
         val onDismissRequest = { viewModel.dismissDialog() }
         when (val dialog = successState.dialog) {
