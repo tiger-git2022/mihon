@@ -16,6 +16,7 @@ import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.AppBarActions
 import eu.kanade.presentation.components.SearchToolbar
 import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.rounded.ArrowUpward
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.FlipToBack
 import mihon.icons.materialsymbols.rounded.SelectAll
@@ -40,12 +41,15 @@ fun LibraryToolbar(
     searchQuery: String?,
     onSearchQueryChange: (String?) -> Unit,
     scrollBehavior: TopAppBarScrollBehavior?,
+    onClickSendToPc: (() -> Unit)? = null,
+    onClickOpenPcTranslate: (() -> Unit)? = null,
 ) = when {
     selectedCount > 0 -> LibrarySelectionToolbar(
         selectedCount = selectedCount,
         onClickUnselectAll = onClickUnselectAll,
         onClickSelectAll = onClickSelectAll,
         onClickInvertSelection = onClickInvertSelection,
+        onClickSendToPc = onClickSendToPc,
     )
     else -> LibraryRegularToolbar(
         title = title,
@@ -57,6 +61,7 @@ fun LibraryToolbar(
         onClickRefresh = onClickRefresh,
         onClickGlobalUpdate = onClickGlobalUpdate,
         onClickOpenRandomManga = onClickOpenRandomManga,
+        onClickOpenPcTranslate = onClickOpenPcTranslate,
         scrollBehavior = scrollBehavior,
     )
 }
@@ -72,6 +77,7 @@ private fun LibraryRegularToolbar(
     onClickRefresh: () -> Unit,
     onClickGlobalUpdate: () -> Unit,
     onClickOpenRandomManga: () -> Unit,
+    onClickOpenPcTranslate: (() -> Unit)? = null,
     scrollBehavior: TopAppBarScrollBehavior?,
 ) {
     val pillAlpha = if (isSystemInDarkTheme()) 0.12f else 0.08f
@@ -98,28 +104,44 @@ private fun LibraryRegularToolbar(
         actions = {
             val filterTint = if (hasFilters) MaterialTheme.colorScheme.active else LocalContentColor.current
             AppBarActions(
-                listOf(
-                    AppBar.Action(
-                        title = stringResource(MR.strings.action_filter),
-                        icon = MaterialSymbols.Rounded.FilterList,
-                        iconTint = filterTint,
-                        onClick = onClickFilter,
-                    ),
+                buildList {
+                    add(
+                        AppBar.Action(
+                            title = stringResource(MR.strings.action_filter),
+                            icon = MaterialSymbols.Rounded.FilterList,
+                            iconTint = filterTint,
+                            onClick = onClickFilter,
+                        ),
+                    )
                     // Fork: OneDrive sync state, see LibrarySyncActionState
-                    librarySyncAction,
-                    AppBar.OverflowAction(
-                        title = stringResource(MR.strings.action_update_library),
-                        onClick = onClickGlobalUpdate,
-                    ),
-                    AppBar.OverflowAction(
-                        title = stringResource(MR.strings.action_update_category),
-                        onClick = onClickRefresh,
-                    ),
-                    AppBar.OverflowAction(
-                        title = stringResource(MR.strings.action_open_random_manga),
-                        onClick = onClickOpenRandomManga,
-                    ),
-                ),
+                    add(librarySyncAction)
+                    if (onClickOpenPcTranslate != null) {
+                        add(
+                            AppBar.OverflowAction(
+                                title = stringResource(MR.strings.pc_translate),
+                                onClick = onClickOpenPcTranslate,
+                            ),
+                        )
+                    }
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(MR.strings.action_update_library),
+                            onClick = onClickGlobalUpdate,
+                        ),
+                    )
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(MR.strings.action_update_category),
+                            onClick = onClickRefresh,
+                        ),
+                    )
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(MR.strings.action_open_random_manga),
+                            onClick = onClickOpenRandomManga,
+                        ),
+                    )
+                },
             )
         },
         scrollBehavior = scrollBehavior,
@@ -132,23 +154,37 @@ private fun LibrarySelectionToolbar(
     onClickUnselectAll: () -> Unit,
     onClickSelectAll: () -> Unit,
     onClickInvertSelection: () -> Unit,
+    onClickSendToPc: (() -> Unit)? = null,
 ) {
     AppBar(
         titleContent = { Text(text = "$selectedCount") },
         actions = {
             AppBarActions(
-                listOf(
-                    AppBar.Action(
-                        title = stringResource(MR.strings.action_select_all),
-                        icon = MaterialSymbols.Rounded.SelectAll,
-                        onClick = onClickSelectAll,
-                    ),
-                    AppBar.Action(
-                        title = stringResource(MR.strings.action_select_inverse),
-                        icon = MaterialSymbols.Rounded.FlipToBack,
-                        onClick = onClickInvertSelection,
-                    ),
-                ),
+                buildList {
+                    if (onClickSendToPc != null) {
+                        add(
+                            AppBar.Action(
+                                title = stringResource(MR.strings.pc_translate_send_action),
+                                icon = MaterialSymbols.Rounded.ArrowUpward,
+                                onClick = onClickSendToPc,
+                            ),
+                        )
+                    }
+                    add(
+                        AppBar.Action(
+                            title = stringResource(MR.strings.action_select_all),
+                            icon = MaterialSymbols.Rounded.SelectAll,
+                            onClick = onClickSelectAll,
+                        ),
+                    )
+                    add(
+                        AppBar.Action(
+                            title = stringResource(MR.strings.action_select_inverse),
+                            icon = MaterialSymbols.Rounded.FlipToBack,
+                            onClick = onClickInvertSelection,
+                        ),
+                    )
+                },
             )
         },
         isActionMode = true,

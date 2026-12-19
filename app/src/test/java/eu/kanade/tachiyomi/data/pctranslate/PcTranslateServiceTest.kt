@@ -53,4 +53,14 @@ class PcTranslateServiceTest {
         assertTrue(xml.contains("<PageCount>28</PageCount>"))
         assertTrue(xml.contains("<Web>https://e-hentai.org/g/123456/0123456789/</Web>"))
     }
+
+    @Test
+    fun `orders batch chapters in ascending reading order`() {
+        val ch3 = Chapter.create().copy(id = 3L, chapterNumber = 3.0, sourceOrder = 0L, name = "Ch 3")
+        val ch1 = Chapter.create().copy(id = 1L, chapterNumber = 1.0, sourceOrder = 2L, name = "Ch 1")
+        val ch2 = Chapter.create().copy(id = 2L, chapterNumber = 2.0, sourceOrder = 1L, name = "Ch 2")
+        val extra = Chapter.create().copy(id = 4L, chapterNumber = -1.0, sourceOrder = 0L, name = "Extra")
+        val ordered = PcTranslateService.orderChaptersForBatchSend(listOf(ch3, extra, ch1, ch2))
+        assertEquals(listOf(1L, 2L, 3L, 4L), ordered.map { it.id })
+    }
 }

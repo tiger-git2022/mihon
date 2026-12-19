@@ -85,8 +85,10 @@ fun PcTranslateDialogHost(
     manga: Manga? = null,
     chaptersToSend: List<Chapter> = emptyList(),
     totalChaptersOfManga: Int = 1,
+    mangasToSend: List<Manga> = emptyList(),
     forcePairOnly: Boolean = false,
     onPaired: (PcServer) -> Unit = {},
+    onQueued: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -94,10 +96,12 @@ fun PcTranslateDialogHost(
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf<PcSendStep>(PcSendStep.Preparing) }
     var sendables by remember { mutableStateOf<List<SendableChapter>>(emptyList()) }
+    var sendableMangaCount by remember { mutableIntStateOf(0) }
     var skippedCount by remember { mutableIntStateOf(0) }
+    val isBatchMangaMode = mangasToSend.isNotEmpty()
 
     suspend fun proceedWithServer(server: PcServer) {
-        if (forcePairOnly || manga == null) {
+        if (forcePairOnly || (manga == null && !isBatchMangaMode)) {
             onPaired(server)
             PcTranslateWorker.start(context)
             onDismiss()
@@ -144,15 +148,28 @@ fun PcTranslateDialogHost(
     }
 
     LaunchedEffect(Unit) {
-        if (!forcePairOnly && manga != null) {
-            val filtered = service.filterSendable(manga, chaptersToSend, totalChaptersOfManga)
-            if (filtered.isEmpty()) {
-                context.toast(context.stringResource(MR.strings.pc_translate_none_sendable))
-                onDismiss()
-                return@LaunchedEffect
+        if (!forcePairOnly) {
+            if (isBatchMangaMode) {
+                val batch = service.filterSendableMangas(mangasToSend)
+                if (batch.targets.isEmpty()) {
+                    context.toast(context.stringResource(MR.strings.pc_translate_none_sendable))
+                    onDismiss()
+                    return@LaunchedEffect
+                }
+                sendables = batch.targets
+                sendableMangaCount = batch.sendableMangaCount
+                skippedCount = batch.skippedMangaCount
+            } else if (manga != null) {
+                val filtered = service.filterSendable(manga, chaptersToSend, totalChaptersOfManga)
+                if (filtered.isEmpty()) {
+                    context.toast(context.stringResource(MR.strings.pc_translate_none_sendable))
+                    onDismiss()
+                    return@LaunchedEffect
+                }
+                sendables = filtered
+                sendableMangaCount = 1
+                skippedCount = chaptersToSend.size - filtered.size
             }
-            sendables = filtered
-            skippedCount = chaptersToSend.size - filtered.size
         }
         val currentServer = service.server
         if (!forcePairOnly && currentServer != null) {
@@ -358,12 +375,27 @@ fun PcTranslateDialogHost(
                 rows.indexOfFirst { it.first == last }.takeIf { it >= 0 } ?: 0
             }
             var selected by remember { mutableIntStateOf(initial) }
-            val summary = stringResource(
-                MR.strings.pc_translate_send_summary,
-                current.server.name,
-                current.targets.size,
-                Formatter.formatShortFileSize(context, current.totalBytes),
-            )
+            val formattedBytes = Formatter.formatShortFileSize(context, current.totalBytes)
+            val summary = if (isBatchMangaMode) {
+                stringResource(
+                    MR.strings.pc_translate_send_manga_summary,
+                    current.server.name,
+                    sendableMangaCount,
+                    current.targets.size,
+                    formattedBytes,
+                ) + if (skippedCount > 0) {
+                    stringResource(MR.strings.pc_translate_send_manga_skipped_hint, skippedCount)
+                } else {
+                    ""
+                }
+            } else {
+                stringResource(
+                    MR.strings.pc_translate_send_summary,
+                    current.server.name,
+                    current.targets.size,
+                    formattedBytes,
+                )
+            }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 title = { Text(stringResource(MR.strings.pc_translate_send_title)) },
@@ -405,16 +437,30 @@ fun PcTranslateDialogHost(
                             } else {
                                 scope.launch {
                                     service.enqueue(current.targets, chosen, current.today)
-                                    val msg = context.stringResource(
-                                        MR.strings.pc_translate_queued,
-                                        current.targets.size,
-                                        chosen,
-                                    ) + if (skippedCount > 0) {
-                                        context.stringResource(MR.strings.pc_translate_skipped, skippedCount)
+                                    val msg = if (isBatchMangaMode) {
+                                        context.stringResource(
+                                            MR.strings.pc_translate_queued_mangas,
+                                            sendableMangaCount,
+                                            current.targets.size,
+                                            chosen,
+                                        ) + if (skippedCount > 0) {
+                                            context.stringResource(MR.strings.pc_translate_skipped_mangas, skippedCount)
+                                        } else {
+                                            ""
+                                        }
                                     } else {
-                                        ""
+                                        context.stringResource(
+                                            MR.strings.pc_translate_queued,
+                                            current.targets.size,
+                                            chosen,
+                                        ) + if (skippedCount > 0) {
+                                            context.stringResource(MR.strings.pc_translate_skipped, skippedCount)
+                                        } else {
+                                            ""
+                                        }
                                     }
                                     context.toast(msg)
+                                    onQueued()
                                     onDismiss()
                                 }
                             }
@@ -449,16 +495,30 @@ fun PcTranslateDialogHost(
                             val finalFolder = folderName.trim().ifEmpty { current.today }
                             scope.launch {
                                 service.enqueue(current.targets, finalFolder, current.today)
-                                val msg = context.stringResource(
-                                    MR.strings.pc_translate_queued,
-                                    current.targets.size,
-                                    finalFolder,
-                                ) + if (skippedCount > 0) {
-                                    context.stringResource(MR.strings.pc_translate_skipped, skippedCount)
+                                val msg = if (isBatchMangaMode) {
+                                    context.stringResource(
+                                        MR.strings.pc_translate_queued_mangas,
+                                        sendableMangaCount,
+                                        current.targets.size,
+                                        finalFolder,
+                                    ) + if (skippedCount > 0) {
+                                        context.stringResource(MR.strings.pc_translate_skipped_mangas, skippedCount)
+                                    } else {
+                                        ""
+                                    }
                                 } else {
-                                    ""
+                                    context.stringResource(
+                                        MR.strings.pc_translate_queued,
+                                        current.targets.size,
+                                        finalFolder,
+                                    ) + if (skippedCount > 0) {
+                                        context.stringResource(MR.strings.pc_translate_skipped, skippedCount)
+                                    } else {
+                                        ""
+                                    }
                                 }
                                 context.toast(msg)
+                                onQueued()
                                 onDismiss()
                             }
                         },

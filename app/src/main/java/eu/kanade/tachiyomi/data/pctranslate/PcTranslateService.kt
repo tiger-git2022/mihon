@@ -28,6 +28,8 @@ import tachiyomi.domain.chapter.model.Chapter
 import tachiyomi.domain.manga.interactor.GetMangaWithChapters
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.source.service.SourceManager
+import tachiyomi.domain.storage.service.StorageManager
+import tachiyomi.source.local.isLocal
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -91,6 +93,12 @@ data class SendableChapter(
     val displayTitle: String,
 )
 
+data class BatchSendableResult(
+    val targets: List<SendableChapter>,
+    val sendableMangaCount: Int,
+    val skippedMangaCount: Int,
+)
+
 /**
  * Fork: 「电脑翻译」 for Mihon, matching EhViewer's `PcTranslate`:
  * sends downloaded chapters (`.cbz` or image folders packed on the fly) over LAN to EH 上传助手 (`tablet_bridge.py`),
@@ -106,6 +114,7 @@ class PcTranslateService(
     private val chapterDownloadSizes: ChapterDownloadSizes,
     private val getMangaWithChapters: GetMangaWithChapters,
     private val sourceManager: SourceManager,
+    private val storageManager: StorageManager,
     private val librarySyncPreferences: LibrarySyncPreferences,
 ) {
     private val file = File(context.filesDir, "tiger/pc_translate.json")
@@ -159,6 +168,34 @@ class PcTranslateService(
 
     fun hasWork(): Boolean = _items.value.values.any { it.state == PcState.QUEUED || it.state == PcState.ON_PC }
 
+    private suspend fun findMangaDirFor(manga: Manga): UniFile? {
+        return if (manga.isLocal()) {
+            storageManager.getLocalSourceDirectory()?.findFile(manga.url)
+        } else {
+            val source = sourceManager.getOrStub(manga.source)
+            downloadProvider.findMangaDir(manga.title, source)
+        }
+    }
+
+    private suspend fun findChapterFileOrDir(manga: Manga, chapter: Chapter): UniFile? {
+        if (manga.isLocal()) {
+            val mangaDir = findMangaDirFor(manga) ?: return null
+            val childName = chapter.url.substringAfter('/', chapter.url)
+            return mangaDir.findFile(childName)
+                ?: mangaDir.findFile("$childName.cbz")
+                ?: mangaDir.findFile(chapter.name)
+                ?: mangaDir.findFile("${chapter.name}.cbz")
+        }
+        val source = sourceManager.getOrStub(manga.source)
+        return downloadProvider.findChapterDir(
+            chapterName = chapter.name,
+            chapterScanlator = chapter.scanlator,
+            chapterUrl = chapter.url,
+            mangaTitle = manga.title,
+            source = source,
+        )
+    }
+
     /** Resolves which of [chapters] are downloaded locally and builds their [SendableChapter] descriptors. */
     suspend fun filterSendable(
         manga: Manga,
@@ -166,15 +203,8 @@ class PcTranslateService(
         totalChaptersOfManga: Int,
     ): List<SendableChapter> =
         withContext(Dispatchers.IO) {
-            val source = sourceManager.getOrStub(manga.source)
             chapters.mapNotNull { chapter ->
-                val dir = downloadProvider.findChapterDir(
-                    chapterName = chapter.name,
-                    chapterScanlator = chapter.scanlator,
-                    chapterUrl = chapter.url,
-                    mangaTitle = manga.title,
-                    source = source,
-                ) ?: return@mapNotNull null
+                val dir = findChapterFileOrDir(manga, chapter) ?: return@mapNotNull null
                 if (dir.isDirectory && dir.listFiles().orEmpty().none { it.isFile && isImageFile(it.name.orEmpty()) }) {
                     return@mapNotNull null
                 }
@@ -184,16 +214,42 @@ class PcTranslateService(
             }
         }
 
+    /**
+     * Resolves all downloaded (or local-source) chapters across multiple selected library [mangas]
+     * (including selections spanning different library categories).
+     */
+    suspend fun filterSendableMangas(mangas: Collection<Manga>): BatchSendableResult =
+        withContext(Dispatchers.IO) {
+            val distinctMangas = mangas.distinctBy { it.id }
+            val allTargets = ArrayList<SendableChapter>()
+            var sendableMangas = 0
+            var skippedMangas = 0
+            for (manga in distinctMangas) {
+                val chapters = runCatching { getMangaWithChapters.awaitChapters(manga.id) }
+                    .getOrDefault(emptyList())
+                    .let(::orderChaptersForBatchSend)
+                val found = if (chapters.isEmpty()) {
+                    emptyList()
+                } else {
+                    filterSendable(manga, chapters, chapters.size)
+                }
+                if (found.isEmpty()) {
+                    skippedMangas++
+                } else {
+                    sendableMangas++
+                    allTargets += found
+                }
+            }
+            BatchSendableResult(
+                targets = allTargets,
+                sendableMangaCount = sendableMangas,
+                skippedMangaCount = skippedMangas,
+            )
+        }
+
     suspend fun sizeOf(targets: Collection<SendableChapter>): Long = withContext(Dispatchers.IO) {
         targets.sumOf { target ->
-            val source = sourceManager.getOrStub(target.manga.source)
-            val dir = downloadProvider.findChapterDir(
-                chapterName = target.chapter.name,
-                chapterScanlator = target.chapter.scanlator,
-                chapterUrl = target.chapter.url,
-                mangaTitle = target.manga.title,
-                source = source,
-            )
+            val dir = findChapterFileOrDir(target.manga, target.chapter)
             when {
                 dir == null -> 0L
                 dir.isDirectory -> dir.listFiles().orEmpty().sumOf { it.length().coerceAtLeast(0L) }
@@ -367,15 +423,8 @@ class PcTranslateService(
         val manga = runCatching { getMangaWithChapters.awaitManga(item.mangaId) }.getOrNull() ?: return null
         val chapter = runCatching { getMangaWithChapters.awaitChapters(item.mangaId) }.getOrNull()
             ?.firstOrNull { it.id == item.chapterId } ?: return null
-        val source = sourceManager.getOrStub(manga.source)
-        val mangaDir = downloadProvider.findMangaDir(manga.title, source) ?: return null
-        val chapterDir = downloadProvider.findChapterDir(
-            chapterName = chapter.name,
-            chapterScanlator = chapter.scanlator,
-            chapterUrl = chapter.url,
-            mangaTitle = manga.title,
-            source = source,
-        ) ?: return null
+        val mangaDir = findMangaDirFor(manga) ?: return null
+        val chapterDir = findChapterFileOrDir(manga, chapter) ?: return null
         return ResolvedChapter(manga, chapter, mangaDir, chapterDir)
     }
 
@@ -502,15 +551,8 @@ class PcTranslateService(
             update(item.gid) { it.copy(state = PcState.FAILED, message = "漫画或章节已不在库中，没有取回") }
             return@withContext
         }
-        val source = sourceManager.getOrStub(manga.source)
-        val mangaDir = downloadProvider.findMangaDir(manga.title, source)
-        val currentChapter = downloadProvider.findChapterDir(
-            chapterName = chapter.name,
-            chapterScanlator = chapter.scanlator,
-            chapterUrl = chapter.url,
-            mangaTitle = manga.title,
-            source = source,
-        )
+        val mangaDir = findMangaDirFor(manga)
+        val currentChapter = findChapterFileOrDir(manga, chapter)
         if (mangaDir == null || currentChapter == null) {
             update(item.gid) { it.copy(state = PcState.FAILED, message = "本地下载已经删了，没有取回") }
             return@withContext
@@ -549,20 +591,26 @@ class PcTranslateService(
                 savedBackup = backupName
             }
 
-            if (currentChapter.isDirectory) {
-                currentChapter.delete()
-            } else if (currentChapter.name != targetCbzName) {
-                currentChapter.delete()
-            }
+            if (manga.isLocal() && currentChapter.isDirectory) {
+                unpackZipToDirectory(tempDownload, currentChapter)
+            } else {
+                if (currentChapter.isDirectory) {
+                    currentChapter.delete()
+                } else if (currentChapter.name != targetCbzName) {
+                    currentChapter.delete()
+                }
 
-            val destFile = mangaDir.findFile(targetCbzName) ?: mangaDir.createFile(targetCbzName)
-                ?: throw IOException("无法写入章节文件 $targetCbzName")
-            destFile.openOutputStream().use { out ->
-                FileInputStream(tempDownload).use { it.copyTo(out) }
+                val destFile = mangaDir.findFile(targetCbzName) ?: mangaDir.createFile(targetCbzName)
+                    ?: throw IOException("无法写入章节文件 $targetCbzName")
+                destFile.openOutputStream().use { out ->
+                    FileInputStream(tempDownload).use { it.copyTo(out) }
+                }
             }
 
             chapterDownloadSizes.forget(chapter.id)
-            downloadCache.addChapter(baseName, mangaDir, manga)
+            if (!manga.isLocal()) {
+                downloadCache.addChapter(baseName, mangaDir, manga)
+            }
 
             update(item.gid) {
                 it.copy(
@@ -578,7 +626,7 @@ class PcTranslateService(
         runCatching { PcClient.taken(server, item.gid) }.onFailure { logcat(LogPriority.WARN, it) }
     }
 
-    /** Restores `<chapterBase>.cbz.orig` back over `<chapterBase>.cbz`. */
+    /** Restores `<chapterBase>.cbz.orig` back over `<chapterBase>.cbz` (or local folder). */
     suspend fun restore(gid: Long): Boolean = withContext(Dispatchers.IO) {
         val item = items.value[gid] ?: return@withContext false
         val backupName = item.backup ?: return@withContext false
@@ -586,19 +634,25 @@ class PcTranslateService(
             runCatching { getMangaWithChapters.awaitManga(item.mangaId) }.getOrNull() ?: return@withContext false
         val chapter = runCatching { getMangaWithChapters.awaitChapters(item.mangaId) }.getOrNull()
             ?.firstOrNull { it.id == item.chapterId } ?: return@withContext false
-        val source = sourceManager.getOrStub(manga.source)
-        val mangaDir = downloadProvider.findMangaDir(manga.title, source) ?: return@withContext false
+        val mangaDir = findMangaDirFor(manga) ?: return@withContext false
         val backupFile = mangaDir.findFile(backupName) ?: return@withContext false
 
         val baseName = backupName.removeSuffix(".cbz.orig").removeSuffix(".orig.cbz")
-        val targetCbzName = "$baseName.cbz"
-        val destFile =
-            mangaDir.findFile(targetCbzName) ?: mangaDir.createFile(targetCbzName) ?: return@withContext false
-        copyUniFileToUniFile(backupFile, destFile)
+        val existingFolder = if (manga.isLocal()) mangaDir.findFile(baseName)?.takeIf { it.isDirectory } else null
+        if (existingFolder != null) {
+            unpackUniFileZipToDirectory(backupFile, existingFolder)
+        } else {
+            val targetCbzName = "$baseName.cbz"
+            val destFile =
+                mangaDir.findFile(targetCbzName) ?: mangaDir.createFile(targetCbzName) ?: return@withContext false
+            copyUniFileToUniFile(backupFile, destFile)
+        }
         backupFile.delete()
 
         chapterDownloadSizes.forget(chapter.id)
-        downloadCache.addChapter(baseName, mangaDir, manga)
+        if (!manga.isLocal()) {
+            downloadCache.addChapter(baseName, mangaDir, manga)
+        }
         update(gid) { it.copy(state = PcState.RESTORED, backup = null) }
         true
     }
@@ -608,8 +662,7 @@ class PcTranslateService(
         val backupName = item.backup ?: return@withContext false
         val manga =
             runCatching { getMangaWithChapters.awaitManga(item.mangaId) }.getOrNull() ?: return@withContext false
-        val source = sourceManager.getOrStub(manga.source)
-        val mangaDir = downloadProvider.findMangaDir(manga.title, source) ?: return@withContext false
+        val mangaDir = findMangaDirFor(manga) ?: return@withContext false
         val backupFile = mangaDir.findFile(backupName) ?: return@withContext false
         if (!backupFile.delete()) return@withContext false
         update(gid) { it.copy(backup = null) }
@@ -620,8 +673,7 @@ class PcTranslateService(
         val backupName = item.backup ?: return@withContext false
         val manga =
             runCatching { getMangaWithChapters.awaitManga(item.mangaId) }.getOrNull() ?: return@withContext false
-        val source = sourceManager.getOrStub(manga.source)
-        val mangaDir = downloadProvider.findMangaDir(manga.title, source) ?: return@withContext false
+        val mangaDir = findMangaDirFor(manga) ?: return@withContext false
         mangaDir.findFile(backupName) != null
     }
 
@@ -766,6 +818,49 @@ class PcTranslateService(
                     zos.putNextEntry(ZipEntry(f.name!!))
                     f.openInputStream().use { it.copyTo(zos) }
                     zos.closeEntry()
+                }
+            }
+        }
+
+        internal fun orderChaptersForBatchSend(chapters: List<Chapter>): List<Chapter> {
+            return chapters.sortedWith(
+                compareBy<Chapter> { it.chapterNumber.takeIf { n -> n >= 0.0 } ?: Double.MAX_VALUE }
+                    .thenByDescending { it.sourceOrder },
+            )
+        }
+
+        private fun unpackZipToDirectory(zipFile: File, targetDir: UniFile) {
+            targetDir.listFiles().orEmpty()
+                .filter { it.isFile && isImageFile(it.name.orEmpty()) }
+                .forEach(UniFile::delete)
+            ZipFile(zipFile).use { zip ->
+                for (entry in zip.entries()) {
+                    if (entry.isDirectory) continue
+                    val fileName = entry.name.replace('\\', '/').substringAfterLast('/').takeIf { it.isNotEmpty() }
+                        ?: continue
+                    val out = targetDir.findFile(fileName) ?: targetDir.createFile(fileName) ?: continue
+                    zip.getInputStream(entry).use { input ->
+                        out.openOutputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+            }
+        }
+
+        private fun unpackUniFileZipToDirectory(zipUniFile: UniFile, targetDir: UniFile) {
+            targetDir.listFiles().orEmpty()
+                .filter { it.isFile && isImageFile(it.name.orEmpty()) }
+                .forEach(UniFile::delete)
+            ZipInputStream(zipUniFile.openInputStream()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory) {
+                        val fileName = entry.name.replace('\\', '/').substringAfterLast('/').takeIf { it.isNotEmpty() }
+                        if (fileName != null) {
+                            val out = targetDir.findFile(fileName) ?: targetDir.createFile(fileName)
+                            out?.openOutputStream()?.use { output -> zis.copyTo(output) }
+                        }
+                    }
+                    zis.closeEntry()
                 }
             }
         }

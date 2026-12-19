@@ -343,10 +343,12 @@ private fun MangaScreenSmallImpl(
                 onSelectAll = { onAllChapterSelected(true) },
                 onInvertSelection = { onInvertSelection() },
                 onSendSelectedToPc = onSendToPcClicked?.takeIf {
-                    state.selectedChapters.fastAny { it.isDownloaded }
+                    state.manga.isLocal() || state.selectedChapters.fastAny { it.isDownloaded }
                 }?.let { send ->
                     {
-                        val chosen = state.selectedChapters.filter { it.isDownloaded }.map { it.chapter }
+                        val chosen = state.selectedChapters
+                            .filter { state.manga.isLocal() || it.isDownloaded }
+                            .map { it.chapter }
                         onAllChapterSelected(false)
                         send(chosen)
                     }
@@ -600,10 +602,12 @@ fun MangaScreenLargeImpl(
                 onSelectAll = { onAllChapterSelected(true) },
                 onInvertSelection = { onInvertSelection() },
                 onSendSelectedToPc = onSendToPcClicked?.takeIf {
-                    state.selectedChapters.fastAny { it.isDownloaded }
+                    state.manga.isLocal() || state.selectedChapters.fastAny { it.isDownloaded }
                 }?.let { send ->
                     {
-                        val chosen = state.selectedChapters.filter { it.isDownloaded }.map { it.chapter }
+                        val chosen = state.selectedChapters
+                            .filter { state.manga.isLocal() || it.isDownloaded }
+                            .map { it.chapter }
                         onAllChapterSelected(false)
                         send(chosen)
                     }
@@ -901,7 +905,9 @@ private fun rememberMangaOverflowActions(
     onOpenPcTranslateClicked: (() -> Unit)?,
 ): List<AppBar.OverflowAction> {
     val ehActions = rememberEhViewerSearchActions(manga)
-    val downloaded = remember(chapters) { chapters.filter { it.isDownloaded }.map { it.chapter } }
+    val downloaded = remember(chapters, manga) {
+        chapters.filter { manga.isLocal() || it.isDownloaded }.map { it.chapter }
+    }
     val sendTitle = stringResource(MR.strings.pc_translate_send_action)
     val listTitle = stringResource(MR.strings.pc_translate)
     return buildList {

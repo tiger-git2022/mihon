@@ -166,6 +166,8 @@
     <string name="pc_translate_none_sendable">Download at least one chapter first before sending to PC.</string>
     <string name="pc_translate_send_title">Send to PC batch folder</string>
     <string name="pc_translate_send_summary">%1$s · %2$d chapter(s) · %3$s</string>
+    <string name="pc_translate_send_manga_summary">%1$s · %2$d manga (%3$d ch.) · %4$s</string>
+    <string name="pc_translate_send_manga_skipped_hint"> (%d selected not downloaded will be skipped)</string>
     <string name="pc_translate_send_button">Send</string>
     <string name="pc_translate_new_folder">%s (new)</string>
     <string name="pc_translate_new_folder_default">Today\'s batch folder</string>
@@ -174,7 +176,9 @@
     <string name="pc_translate_other_folder">Other folder…</string>
     <string name="pc_translate_folder_name">Batch folder name</string>
     <string name="pc_translate_queued">Queued %1$d chapter(s) → %2$s</string>
+    <string name="pc_translate_queued_mangas">Queued %1$d manga (%2$d ch.) → %3$s</string>
     <string name="pc_translate_skipped"> (%d not downloaded skipped)</string>
+    <string name="pc_translate_skipped_mangas"> (%d manga not downloaded skipped)</string>
     <string name="pc_translate_section_queued">Queued (%d)</string>
     <string name="pc_translate_section_on_pc">On PC (%d)</string>
     <string name="pc_translate_section_failed">Failed (%d)</string>

@@ -12,8 +12,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -43,6 +45,8 @@ import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.main.MainActivity
 import eu.kanade.tachiyomi.ui.manga.MangaScreen
+import eu.kanade.tachiyomi.ui.pctranslate.PcTranslateDialogHost
+import eu.kanade.tachiyomi.ui.pctranslate.PcTranslateScreen
 import eu.kanade.tachiyomi.ui.reader.ReaderActivity
 import eu.kanade.tachiyomi.util.system.workManager
 import kotlinx.coroutines.channels.Channel
@@ -95,6 +99,7 @@ data object LibraryTab : Tab {
         val librarySync = rememberLibrarySyncAction()
 
         val snackbarHostState = remember { SnackbarHostState() }
+        var mangasToSendToPc by remember { mutableStateOf<List<Manga>?>(null) }
 
         val onClickRefresh: suspend (Category?) -> Boolean = { category ->
             val started = LibraryUpdateWorker.startNow(context.workManager, category)
@@ -146,6 +151,8 @@ data object LibraryTab : Tab {
                         onSearchQueryChange = viewModel::search,
                         // For scroll overlay when no tab
                         scrollBehavior = scrollBehavior.takeIf { !state.showCategoryTabs },
+                        onClickSendToPc = { mangasToSendToPc = state.selectedManga },
+                        onClickOpenPcTranslate = { navigator.push(PcTranslateScreen) },
                     )
                     LibrarySyncProgressBar(librarySync)
                 }
@@ -164,6 +171,7 @@ data object LibraryTab : Tab {
                         viewModel.clearSelection()
                         navigator.push(MigrationConfigScreen(selection))
                     },
+                    onSendToPcClicked = { mangasToSendToPc = state.selectedManga },
                 )
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -229,6 +237,13 @@ data object LibraryTab : Tab {
         }
 
         val onDismissRequest = viewModel::closeDialog
+        mangasToSendToPc?.let { chosen ->
+            PcTranslateDialogHost(
+                mangasToSend = chosen,
+                onQueued = viewModel::clearSelection,
+                onDismiss = { mangasToSendToPc = null },
+            )
+        }
         when (val dialog = state.dialog) {
             is LibraryViewModel.Dialog.SettingsSheet -> run {
                 LibrarySettingsDialog(

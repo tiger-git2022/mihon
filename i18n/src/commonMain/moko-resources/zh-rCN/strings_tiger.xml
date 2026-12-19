@@ -156,6 +156,8 @@
     <string name="pc_translate_none_sendable">请先下载至少一个章节再发到电脑翻译</string>
     <string name="pc_translate_send_title">选择电脑上的批次文件夹</string>
     <string name="pc_translate_send_summary">发往 %1$s · %2$d 话 · 共 %3$s</string>
+    <string name="pc_translate_send_manga_summary">发往 %1$s · %2$d 部（共 %3$d 话）· %4$s</string>
+    <string name="pc_translate_send_manga_skipped_hint">（另有 %d 部未下载将跳过）</string>
     <string name="pc_translate_send_button">发送</string>
     <string name="pc_translate_new_folder">%s（新建）</string>
     <string name="pc_translate_new_folder_default">按今天日期新建批次</string>
@@ -164,7 +166,9 @@
     <string name="pc_translate_other_folder">其他文件夹…</string>
     <string name="pc_translate_folder_name">批次文件夹名</string>
     <string name="pc_translate_queued">已加入发送队列：%1$d 话 → %2$s</string>
+    <string name="pc_translate_queued_mangas">已加入发送队列：%1$d 部（%2$d 话）→ %3$s</string>
     <string name="pc_translate_skipped">（跳过 %d 话未下载）</string>
+    <string name="pc_translate_skipped_mangas">（跳过 %d 部未下载）</string>
     <string name="pc_translate_section_queued">待发到电脑（%d）</string>
     <string name="pc_translate_section_on_pc">在电脑上（%d）</string>
     <string name="pc_translate_section_failed">失败（%d）</string>
